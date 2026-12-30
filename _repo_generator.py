@@ -241,6 +241,41 @@ class Generator:
                     color_text(size, 'yellow'),
                 )
             )
+            if addon_id == "repository.sanctuary":
+                self._copy_repo_zip(addon_id, final_zip)
+
+    def _copy_repo_zip(self, addon_id, final_zip):
+        """
+        Copy the newly generated repository zip into the script's root folder
+        and remove any old version zip of the repository from that folder.
+        """
+        root_dir = os.path.dirname(os.path.abspath(__file__))
+        new_zip_name = os.path.basename(final_zip)
+
+        for file in os.listdir(root_dir):
+            if (
+                file.startswith("{}-".format(addon_id))
+                and file.endswith(".zip")
+                and file != new_zip_name
+            ):
+                old_zip = os.path.join(root_dir, file)
+                try:
+                    os.remove(old_zip)
+                    print(
+                        "Removed old repo zip: {}".format(
+                            color_text(old_zip, 'green')
+                        )
+                    )
+                except Exception as e:
+                    print(
+                        "Failed to remove old repo zip {}: {}".format(
+                            color_text(old_zip, 'red'), color_text(e, 'red')
+                        )
+                    )
+
+        dest_zip = os.path.join(root_dir, new_zip_name)
+        shutil.copy2(final_zip, dest_zip)
+        print("Copied new repo zip to {}".format(color_text(dest_zip, 'yellow')))
 
     def _copy_meta_files(self, addon_id, addon_folder):
         """
