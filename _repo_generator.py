@@ -6,6 +6,7 @@
 
 import hashlib
 import os
+import re
 import shutil
 import sys
 import zipfile
@@ -131,6 +132,19 @@ def convert_bytes(num):
         num /= 1024.0
 
 
+def _ask_yes_no(prompt):
+    """
+    Prompt the user with a yes/no question and return True for yes, False for no.
+    """
+    while True:
+        answer = input("{} (y/n): ".format(prompt)).strip().lower()
+        if answer in ("y", "yes"):
+            return True
+        if answer in ("n", "no"):
+            return False
+        print("Please enter 'y' or 'n'.")
+
+
 class Generator:
     """
     Generates a new addons.xml file from each addons addon.xml file
@@ -138,7 +152,7 @@ class Generator:
     the checked-out repo.
     """
 
-    def __init__(self, release):
+    def __init__(self, release, bump_version=True):
         self.release_path = release
         self.zips_path = os.path.join(self.release_path, "zips")
         addons_xml_path = os.path.join(self.zips_path, "addons.xml")
@@ -148,6 +162,8 @@ class Generator:
             os.makedirs(self.zips_path)
 
         self._remove_binaries()
+        if bump_version:
+            self._bump_repo_version()
 
         if self._generate_addons_file(addons_xml_path):
             print(
@@ -243,6 +259,96 @@ class Generator:
             )
             if addon_id == "repository.sanctuary":
                 self._copy_repo_zip(addon_id, final_zip)
+
+    def _bump_repo_version(self):
+        """
+        Increment the version number in repository.sanctuary/addon.xml and
+        update index.html to match before generating zips.
+        """
+        addon_id = "repository.sanctuary"
+        addon_xml_path = os.path.join(self.release_path, addon_id, "addon.xml")
+        if not os.path.exists(addon_xml_path):
+            return
+
+        with open(addon_xml_path, "r", encoding="utf-8", newline="") as f:
+            addon_content = f.read()
+
+        version_pattern = re.compile(
+            r'(<addon\b[^>]*\bid="{}"[^>]*\bversion=")([^"]+)(")'.format(
+                re.escape(addon_id)
+            )
+        )
+        match = version_pattern.search(addon_content)
+        if not match:
+            print(
+                "Could not find version attribute in {}".format(
+                    color_text(addon_xml_path, 'red')
+                )
+            )
+            return
+
+        old_version = match.group(2)
+        parts = old_version.split(".")
+        try:
+            parts[-1] = str(int(parts[-1]) + 1)
+        except ValueError:
+            print(
+                "Could not increment version '{}' in {}".format(
+                    color_text(old_version, 'red'), color_text(addon_xml_path, 'yellow')
+                )
+            )
+            return
+
+        new_version = ".".join(parts)
+        new_addon_content = version_pattern.sub(
+            r'\g<1>{}\g<3>'.format(new_version), addon_content, count=1
+        )
+        with open(addon_xml_path, "w", encoding="utf-8", newline="") as f:
+            f.write(new_addon_content)
+        print(
+            "Updated {} version: {} -> {}".format(
+                color_text(addon_xml_path, 'yellow'),
+                color_text(old_version, 'cyan'),
+                color_text(new_version, 'green'),
+            )
+        )
+
+        root_dir = os.path.dirname(os.path.abspath(__file__))
+        index_html_path = os.path.join(root_dir, "index.html")
+        if not os.path.exists(index_html_path):
+            print(
+                "Skipping index.html update (not found): {}".format(
+                    color_text(index_html_path, 'red')
+                )
+            )
+            return
+
+        with open(index_html_path, "r", encoding="utf-8", newline="") as f:
+            html_content = f.read()
+
+        zip_pattern = re.compile(
+            r'({}-)[\d.]+(\.zip)'.format(re.escape(addon_id))
+        )
+        new_html_content, count = zip_pattern.subn(
+            r'\g<1>{}\g<2>'.format(new_version), html_content
+        )
+        if count == 0:
+            print(
+                "Could not find {} zip link in {}".format(
+                    color_text(addon_id, 'cyan'), color_text(index_html_path, 'red')
+                )
+            )
+            return
+
+        with open(index_html_path, "w", encoding="utf-8", newline="") as f:
+            f.write(new_html_content)
+        print(
+            "Updated {} to {}-{}.zip".format(
+                color_text(index_html_path, 'yellow'),
+                color_text(addon_id, 'cyan'),
+                color_text(new_version, 'green'),
+            )
+        )
 
     def _copy_repo_zip(self, addon_id, final_zip):
         """
@@ -409,5 +515,17 @@ class Generator:
 
 
 if __name__ == "__main__":
-    for release in [r for r in KODI_VERSIONS if os.path.exists(r)]:
-        Generator(release)
+    releases = [r for r in KODI_VERSIONS if os.path.exists(r)]
+    if not releases:
+        print(color_text("No release folders found.", 'yellow'))
+    else:
+        bump_version = _ask_yes_no("Increase repository.sanctuary version number?")
+        if not bump_version:
+            print("Skipping version number increase.")
+        for release in releases:
+            Generator(release, bump_version=bump_version)
+    print("\nFinished.")
+    try:
+        input("Press Enter to exit...")
+    except (EOFError, KeyboardInterrupt):
+        pass
